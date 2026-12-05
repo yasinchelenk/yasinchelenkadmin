@@ -1,0 +1,26 @@
+# Çalışma zamanı verileri
+storage/*.sqlite*
+storage/*.txt
+storage/*.lock
+storage/backups/*
+storage/outbox/*
+storage/sof-files/*
+storage/belgeler/*
+storage/cache/*
+storage/uploads/*
+!storage/**/.gitkeep
+
+# Yüklenen dosyalar (sunucuda kalır)
+public/uploads/*
+!public/uploads/.htaccess
+
+# Gizli ayarlar (SMTP, AIS anahtarları vb.)
+.env
+
+.DS_Store
+.vscode/
+.idea/
+
+# Makineye / sunucuya özel ayarlar
+app/config.local.php
+tests/__fixtures__/
