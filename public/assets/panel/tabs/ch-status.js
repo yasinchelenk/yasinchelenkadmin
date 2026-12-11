@@ -2,7 +2,9 @@
 // charter period, position, next port, cargo name, next dry dock and each port's agent with contact details.
 // Data comes from Fleet, Port calls & agents, noon reports and Position Monitor (modules/chartering_status.php);
 // the server sends only these fields, never hire, PDA / FDA, owners, bank or notes. Nothing is edited here.
-import { h, fill, debounce, matches, fmtDate, daysBetween, today, copyText, toast, store } from '../core/dom.js';
+// "Export PDF" (and Ctrl+P on this tab) prints a separate A4 report of the vessels on screen: the panel itself lives in a
+// fixed-height scroll box, so printing the page as it is only gave the part that was visible.
+import { h, fill, debounce, matches, fmtDate, daysBetween, today, isoDate, copyText, toast, store } from '../core/dom.js';
 import { get } from '../core/api.js';
 import { live } from '../core/live.js';
 import { searchBox } from '../core/ui.js';
@@ -69,6 +71,20 @@ function whereabouts(v) {
     return { at, next, last };
 }
 
+/** Next port with the time that matters: port call → master's report → AIS destination. */
+function nextPort(v, next) {
+    return next ? [next.port, callTime(next)] : v.report_next ? [v.report_next.port, ['ETA', v.report_next.eta]]
+        : v.ais_dest ? [v.ais_dest.dest, v.ais_dest.eta ? ['ETA (AIS)', v.ais_dest.eta] : null] : null;
+}
+
+function redelText(v) {
+    return v.redel_min || v.redel_max
+        ? `${v.redel_min ? fmtDate(v.redel_min) : '…'} – ${v.redel_max ? fmtDate(v.redel_max) : '…'}${v.redel_place ? ' · ' + v.redel_place : ''}` : (v.redel_place || '—');
+}
+
+const shipLine = (v) => [v.flag, v.vessel_type, v.imo ? `IMO ${v.imo}` : null, v.dwt ? `${Number(v.dwt).toLocaleString('en-US')} dwt` : null, v.teu ? `${v.teu} TEU` : null].filter(Boolean).join(' · ');
+const posSource = (p) => (p.source === 'ais' ? 'AIS' : p.source === 'manual' ? 'manual' : 'master’s report');
+
 function agentText(c) {
     return [c.agent_company, c.agent_person, ...emails(c.agent_email), ...emails(c.agent_ops_email).map((e) => `${e} (ops / 24h)`),
         c.agent_phone && `Tel ${c.agent_phone}`, c.agent_mobile && `Mobile ${c.agent_mobile}`].filter(Boolean).join('\n');
@@ -94,9 +110,11 @@ export async function mount(el, ctx) {
         }
     }
 
+    const shown = () => data.vessels.filter((v) => !search || matches([v.vessel, v.ex_name, v.imo, v.charterers, v.cargo, v.flag,
+        ...v.calls.flatMap((c) => [c.port, c.country, c.agent_company, c.agent_person])].join(' '), search));
+
     function draw() {
-        const rows = data.vessels.filter((v) => !search || matches([v.vessel, v.ex_name, v.imo, v.charterers, v.cargo, v.flag,
-            ...v.calls.flatMap((c) => [c.port, c.country, c.agent_company, c.agent_person])].join(' '), search));
+        const rows = shown();
         info.textContent = `${rows.length}${rows.length !== data.vessels.length ? ' / ' + data.vessels.length : ''} vessels · updated ${loadedAt ? loadedAt.toTimeString().slice(0, 5) : '—'}`;
         if (!data.vessels.length) {
             fill(list, h('div.empty-state', 'No vessels yet. The board fills itself from the operations desk’s Fleet list.'));
@@ -109,15 +127,14 @@ export async function mount(el, ctx) {
         const [state, cls] = employment(v);
         const { at, next, last } = whereabouts(v);
         const p = v.position;
-        const nextLine = next ? [next.port, callTime(next)] : v.report_next ? [v.report_next.port, ['ETA', v.report_next.eta]] : v.ais_dest ? [v.ais_dest.dest, v.ais_dest.eta ? ['ETA (AIS)', v.ais_dest.eta] : null] : null;
-        const redel = v.redel_min || v.redel_max
-            ? `${v.redel_min ? fmtDate(v.redel_min) : '…'} – ${v.redel_max ? fmtDate(v.redel_max) : '…'}${v.redel_place ? ' · ' + v.redel_place : ''}` : (v.redel_place || '—');
+        const nextLine = nextPort(v, next);
+        const redel = redelText(v);
         const left = v.redel_max && v.redel_max >= today() ? `max ${days(v.redel_max)}` : '';
 
         return h('article.vs-card',
             h('header.vs-card__head',
                 h('div.vs-card__name', h('b', v.vessel), v.ex_name ? h('small.dim', ` ex ${v.ex_name}`) : null,
-                    h('div.vs-card__sub', [v.flag, v.vessel_type, v.imo ? `IMO ${v.imo}` : null, v.dwt ? `${Number(v.dwt).toLocaleString('en-US')} dwt` : null, v.teu ? `${v.teu} TEU` : null].filter(Boolean).join(' · '))),
+                    h('div.vs-card__sub', shipLine(v))),
                 h('span.ch-badge.' + cls, state)),
             h('dl.vs-kv',
                 h('dt', 'Charterers'), h('dd', v.charterers ? h('b', v.charterers) : h('span.dim', '—'), v.period ? h('small.dim', ` · ${v.period}`) : null),
@@ -127,7 +144,7 @@ export async function mount(el, ctx) {
                     : p ? h('span', 'At sea') : last ? h('span', `Sailed ${last.port}`, last.atd ? h('small.dim', ` ${stamp(last.atd)} LT`) : null) : h('span.dim', '—')),
                 h('dt', 'Position'), h('dd', p ? h('span',
                     h('a', { href: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=7/${p.lat}/${p.lon}`, target: '_blank', rel: 'noopener', title: 'Open on the map' }, latLon(p.lat, p.lon)),
-                    h('small.dim', ` · ${stamp(p.at)} UTC · ${p.source === 'ais' ? 'AIS' : p.source === 'manual' ? 'manual' : 'master’s report'}${p.speed ? ` · ${p.speed} kn` : ''}${p.note ? ' · ' + p.note : ''}`)) : h('span.dim', 'no position yet')),
+                    h('small.dim', ` · ${stamp(p.at)} UTC · ${posSource(p)}${p.speed ? ` · ${p.speed} kn` : ''}${p.note ? ' · ' + p.note : ''}`)) : h('span.dim', 'no position yet')),
                 h('dt', 'Next port'), h('dd', nextLine ? h('span', h('b', nextLine[0]), nextLine[1] ? h('small.dim', ` · ${nextLine[1][0]} ${stamp(nextLine[1][1])}${next ? ' LT · ' + rel(hoursTo(nextLine[1][1], next.tz)) : ''}`) : null) : h('span.dim', '—')),
                 h('dt', 'Cargo'), h('dd', v.cargo || h('span.dim', '—')),
                 h('dt', 'Next dry dock'), h('dd', v.next_dd ? h('span', fmtDate(v.next_dd), h('small.dim', ` (${days(v.next_dd)})`)) : h('span.dim', '—')),
@@ -162,6 +179,88 @@ export async function mount(el, ctx) {
                 : h('div.vs-agent.dim', 'Agent not appointed yet'));
     }
 
+    // ---- PDF / print report: one block per vessel on A4, only the vessels the search shows ----
+    function reportShip(v) {
+        const [state, cls] = employment(v);
+        const { at, next, last } = whereabouts(v);
+        const p = v.position;
+        const nl = nextPort(v, next);
+        const left = v.redel_max && v.redel_max >= today() ? ` (max ${days(v.redel_max)})` : '';
+        const kv = (k, ...val) => [h('dt', k), h('dd', ...val)];
+        return h('section.vsr-ship',
+            h('header.vsr-ship__head',
+                h('div', h('b.vsr-name', v.vessel), v.ex_name ? h('span.vsr-dim', ` ex ${v.ex_name}`) : null, h('div.vsr-dim', shipLine(v))),
+                h('span.ch-badge.' + cls, state)),
+            h('div.vsr-ship__body',
+                h('dl.vsr-kv',
+                    kv('Charterers', v.charterers ? h('b', v.charterers) : '—', v.period ? ` · ${v.period}` : ''),
+                    v.delivery_date || v.delivery_place ? kv('Delivery', [v.delivery_date ? fmtDate(v.delivery_date) : null, v.delivery_place].filter(Boolean).join(' · ')) : null,
+                    kv('Redelivery', redelText(v) + left),
+                    kv('Now', at ? `${at.port} · ${CALL_STATUS[at.status]?.[0] ?? at.status}${at.ata ? ` since ${stamp(at.ata)} LT` : ''}`
+                        : p ? 'At sea' : last ? `Sailed ${last.port}${last.atd ? ` ${stamp(last.atd)} LT` : ''}` : '—'),
+                    kv('Position', p ? `${latLon(p.lat, p.lon)} · ${stamp(p.at)} UTC · ${posSource(p)}${p.speed ? ` · ${p.speed} kn` : ''}${p.note ? ' · ' + p.note : ''}` : 'no position yet'),
+                    kv('Next port', nl ? h('span', h('b', nl[0]), nl[1] ? ` · ${nl[1][0]} ${stamp(nl[1][1])}${next ? ' LT' : ''}` : '') : '—'),
+                    kv('Cargo', v.cargo || '—'),
+                    kv('Next dry dock', v.next_dd ? `${fmtDate(v.next_dd)} (${days(v.next_dd)})` : '—'),
+                    v.events.length ? kv('Latest', v.events.map((e) => `${e.code}${e.port ? ' ' + e.port : ''} ${stamp(e.at)}${e.tz ? ' ' + e.tz : ''}`).join(' · ')) : null),
+                h('div.vsr-calls', v.calls.length ? v.calls.map(reportCall)
+                    : h('p.vsr-dim', v.last_voyage ? `No port call open · last voyage ${[v.last_voyage.load_port, v.last_voyage.disch_port].filter(Boolean).join(' → ')}` : 'No port call open'))));
+    }
+
+    function reportCall(c) {
+        const t = callTime(c);
+        const times = [t ? `${t[0]} ${stamp(t[1])}` : null,
+            c.status !== 'sailed' && c.etb && t?.[0] !== 'ETB' ? `ETB ${stamp(c.etb)}` : null,
+            c.status !== 'sailed' && c.etd && t?.[0] !== 'ETD' ? `ETD ${stamp(c.etd)}` : null].filter(Boolean);
+        const mail = emails(c.agent_email);
+        const ops = emails(c.agent_ops_email);
+        return h('div.vsr-call' + (c.status === 'sailed' ? '.is-past' : ''),
+            h('div.vsr-call__head', h('b', c.port), c.country ? ` ${c.country}` : '',
+                h('span.vsr-dim', ` · ${PURPOSES[c.purpose] ?? c.purpose ?? ''}${c.cargo ? ' · ' + c.cargo : ''}`),
+                h('span.vsr-status', CALL_STATUS[c.status]?.[0] ?? c.status)),
+            times.length ? h('div', times.join(' · ') + ' LT') : null,
+            c.agent_company ? h('div.vsr-agent',
+                h('div', 'Agent: ', h('b', c.agent_company), ROLES[c.agent_role] ? ` (${ROLES[c.agent_role]})` : '', c.agent_person ? ` · ${c.agent_person}` : ''),
+                mail.length ? h('div', 'E-mail: ' + mail.join(', ')) : null,
+                ops.length ? h('div', 'Ops / 24h: ' + ops.join(', ')) : null,
+                c.agent_phone || c.agent_mobile ? h('div', [c.agent_phone ? `Tel ${c.agent_phone}` : null,
+                    c.agent_mobile && c.agent_mobile !== c.agent_phone ? `Mobile ${c.agent_mobile}` : null].filter(Boolean).join(' · ')) : null)
+                : h('div.vsr-dim', 'Agent not appointed yet'));
+    }
+
+    let restore = null;
+    function buildReport() {
+        if (restore) return;
+        const rows = shown();
+        let brand = '';
+        try { brand = JSON.parse(document.getElementById('app')?.dataset.brand || '{}').ad || ''; } catch { /* no brand */ }
+        const now = new Date();
+        const rep = h('div.vs-report',
+            h('header.vsr-head',
+                h('div', h('div.vsr-title', 'Vessel Status'), brand ? h('div.vsr-dim', brand) : null),
+                h('div.vsr-head__meta',
+                    h('div', `${fmtDate(isoDate(now))} ${now.toTimeString().slice(0, 5)}`),
+                    h('div.vsr-dim', `${rows.length} vessel${rows.length === 1 ? '' : 's'}${search ? ` · filter “${search}”` : ''}`),
+                    h('div.vsr-dim', 'Port times local (LT) · positions UTC'))),
+            rows.length ? rows.map(reportShip) : h('p', 'No vessel to show.'));
+        const title = document.title;
+        document.title = `Vessel Status ${isoDate(now)}`; // Chrome / Edge use it as the PDF file name
+        document.body.append(rep);
+        document.body.classList.add('vs-printing');
+        restore = () => { rep.remove(); document.body.classList.remove('vs-printing'); document.title = title; restore = null; };
+    }
+    const afterPrint = () => restore?.();
+    // Ctrl+P while this tab is open gives the same full report instead of the cut-off screen
+    const beforePrint = () => { if (el.isConnected && el.getClientRects().length && data.vessels.length) buildReport(); };
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+
+    function exportPdf() {
+        if (!data.vessels.length) { toast('Nothing to export yet.'); return; }
+        buildReport();
+        window.print();
+    }
+
     const reload = debounce(() => load(), 800);
 
     const finder = searchBox('Vessel, charterers, port, agent…', (q) => { search = q; store.set('ch_status_search', search); draw(); }, { value: search });
@@ -169,12 +268,14 @@ export async function mount(el, ctx) {
         h('div.toolbar', finder, info, h('span.spacer'),
             h('span.dim.vs-hint', 'Port times are local time (LT) · positions UTC'),
             h('button', { type: 'button', on: { click: () => reload() } }, 'Refresh'),
-            h('button', { type: 'button', on: { click: () => window.print() } }, 'Print')),
+            h('button', { type: 'button', title: 'All vessels shown (search applies) as an A4 report — choose “Save as PDF” as the printer, or print it',
+                on: { click: exportPdf } }, '⤓ Export PDF')),
         list));
     fill(list, h('div.empty-state', 'Loading…'));
     await load();
 
     const offs = ENTITIES.map((e) => live.on(e, () => reload()));
     const timer = setInterval(() => { if (!document.hidden) reload(); }, REFRESH_MS);
-    return { dispose: () => { offs.forEach((off) => off()); clearInterval(timer); } };
+    return { dispose: () => { offs.forEach((off) => off()); clearInterval(timer); restore?.();
+        window.removeEventListener('beforeprint', beforePrint); window.removeEventListener('afterprint', afterPrint); } };
 }
