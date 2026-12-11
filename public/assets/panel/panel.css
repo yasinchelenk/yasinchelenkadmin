@@ -1763,11 +1763,33 @@ table.dn-table td:nth-child(2) { width: 46%; min-width: 320px; }
 .vs-wa { color: #128c4b; font-weight: 600; }
 .vs-nocall { font-size: 12.5px; margin: 0; }
 @media (max-width: 560px) { .vs-grid { grid-template-columns: 1fr; } .vs-kv { grid-template-columns: 92px 1fr; } }
+/* Vessel Status → Export PDF (tabs/ch-status.js): a separate A4 report; on screen it never shows */
+.vs-report { display: none; }
+@page vsr { size: A4 portrait; margin: 10mm 10mm 12mm; }
 @media print {
-    .topbar, .vs .toolbar button, .vs .toolbar input, .vs-agent__links button { display: none !important; }
-    .vs-grid { grid-template-columns: 1fr 1fr; }
-    .vs-card { break-inside: avoid; }
+    html:has(body.vs-printing), body.vs-printing { height: auto !important; overflow: visible !important; background: #fff !important; }
+    body.vs-printing > :not(.vs-report) { display: none !important; }
+    body.vs-printing .vs-report { display: block; page: vsr; color: #1d2733; font-size: 10px; line-height: 1.35; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.vsr-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 2px solid var(--navy); padding-bottom: 5px; margin-bottom: 8px; }
+.vsr-title { font-size: 17px; font-weight: 700; color: var(--navy); }
+.vsr-head__meta { text-align: right; }
+.vsr-dim { color: #5a6a7e; }
+.vsr-ship { border: 1px solid #c9d3de; border-left: 3px solid var(--navy); border-radius: 4px; padding: 5px 8px; margin-bottom: 6px; break-inside: avoid; page-break-inside: avoid; }
+.vsr-ship__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; border-bottom: 1px solid #e3e9f0; padding-bottom: 3px; margin-bottom: 4px; }
+.vsr-ship__head .ch-badge { font-size: 9.5px; line-height: 15px; }
+.vsr-name { font-size: 12.5px; color: var(--navy); }
+.vsr-ship__body { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vsr-kv { display: grid; grid-template-columns: 74px 1fr; gap: 1px 8px; margin: 0; }
+.vsr-kv dt { color: #5a6a7e; font-weight: 600; }
+.vsr-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.vsr-calls { display: grid; gap: 4px; align-content: start; }
+.vsr-calls p { margin: 0; }
+.vsr-call { border: 1px solid #e3e9f0; border-radius: 3px; padding: 3px 6px; overflow-wrap: anywhere; }
+.vsr-call.is-past { color: #5a6a7e; }
+.vsr-call__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 3px; }
+.vsr-status { margin-left: auto; font-weight: 600; color: var(--navy); }
+.vsr-agent { margin-top: 1px; }
 
 /* ---- Layout dialog (chartering/layout.js): each user's own order / hidden sections ---- */
 .lay { display: grid; gap: 8px; }
